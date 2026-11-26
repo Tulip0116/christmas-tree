@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merry Christmas my dear</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
+  #stage { position: fixed; inset: 0; background: #000; }
+  #gl, #snow { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #snow { pointer-events: none; }
+  #msg {
+    position: absolute; margin: 0; padding: 0;
+    color: #ffffff; white-space: nowrap;
+    font-family: "Monotype Corsiva", "Segoe Script", "Brush Script MT", "Lucida Calligraphy", cursive;
+    font-style: italic; line-height: 1.14; letter-spacing: 0.02em;
+    text-shadow:
+      0 0 10px rgba(255, 255, 255, 0.85),
+      0 0 28px rgba(175, 215, 255, 0.45),
+      0 0 70px rgba(140, 190, 255, 0.25);
+    pointer-events: none; user-select: none;
+  }
+  #msg .cn {
+    display: block; font-style: normal;
+    font-family: "STKaiti", "KaiTi", "楷体", "Songti SC", "Microsoft YaHei", serif;
+    color: #fff1f8; letter-spacing: 0.08em;
+    text-shadow:
+      0 0 10px rgba(255, 210, 235, 0.9),
+      0 0 30px rgba(255, 165, 210, 0.5);
+  }
+  #nogl { position: absolute; inset: 0; display: none; color: #cfe6ff; align-items: center;
+          justify-content: center; font: 15px/1.8 system-ui, sans-serif; text-align: center; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl"></canvas>
+  <canvas id="snow"></canvas>
+  <div id="msg">Merry Christmas my dear<span class="cn">芊芊大baby</span></div>
+  <div id="nogl">当前浏览器未启用 WebGL，换用 Chrome / Edge 打开即可看到圣诞树。</div>
+</div>
+<script>
+(function () {
+  'use strict';
+
+  /* ===================== 全局参数（同原 tree.py） ===================== */
+  var W = 1600, H = 900, TAU = Math.PI * 2;
+
+  var TREE_POINTS   = 50000;
+  var GROUND_POINTS = 4000;
+  var STAR_POINTS   = 1200;
+  var HEART_POINTS  = 1000;
+  var TOTAL = TREE_POINTS + GROUND_POINTS + STAR_POINTS + HEART_POINTS;
+  var SNOW_COUNT = 10;
+
+  var TREE_HEIGHT = 12.0;
+  var CAM_DIST = 13.0, CAM_HEIGHT = 6.0, PITCH = -0.25;
+  var FOCAL = H * 0.63;          // 与原脚本 f = HEIGHT*0.63/zp 一致
+  var SPIN = 0.0045 * 60;        // 每帧 0.0045 rad @60fps
+
+  /* ===================== 随机与采样工具 ===================== */
+  function uni(a, b) { return a + Math.random() * (b - a); }
+  function irnd(a, b) { return Math.floor(a + Math.random() * (b - a + 1)); }
+  function clamp255(v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
+  function gauss(m, s) {
+    var u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return m + s * Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v);
+  }
+
+  var POS = new Float32Array(TOTAL * 3);
+  var COL = new Float32Array(TOTAL * 3);
+  var n = 0;
+
+  function push(x, y, z, r, g, b) {
+    POS[n * 3] = x; POS[n * 3 + 1] = y; POS[n * 3 + 2] = z;
+    COL[n * 3] = r / 255; COL[n * 3 + 1] = g / 255; COL[n * 3 + 2] = b / 255;
+    n++;
+  }
+
+  /* ===================== 圣诞树粒子 ===================== */
+  function genTree() {
+    var loops = 9;
+    var spiral = Math.floor(TREE_POINTS * 0.7);
+    var i, u, h, y, baseR, wave, ang, r, x, z, mid, g, b, cg, cb;
+
+    // 70% 螺旋灯带：底部密、顶部稀
+    for (i = 0; i < spiral; i++) {
+      u = Math.random();
+      h = Math.pow(u, 1.6);
+      y = TREE_HEIGHT * h + 0.2;
+
+      baseR = Math.pow(1 - h, 1.1) * 3.2;
+      wave = Math.max(0, Math.sin((h * 5.8 + 0.15) * TAU));
+      baseR *= (1 + 0.65 * wave);
+
+      ang = u * loops * TAU + uni(-0.22, 0.22);
+      r = baseR * uni(0.85, 1.08);
+      x = Math.cos(ang) * r;
+      z = Math.sin(ang) * r;
+
+      mid = Math.max(0.15, 1.0 - Math.abs(h - 0.55) * 1.5);
+      g = 155 + Math.floor(90 * mid);
+      b = 185 + Math.floor(70 * mid);
+
+      if (Math.random() < 0.08) {
+        cg = 255 - irnd(0, 35);
+        cb = clamp255(230 + irnd(0, 25));
+      } else {
+        cg = clamp255(g + irnd(-15, 20));
+        cb = clamp255(b + irnd(-15, 35));
+      }
+      push(x, y, z, 255, cg, cb);
+    }
+
+    // 30% 随机填充：让轮廓更毛茸茸
+    for (i = 0; i < TREE_POINTS - spiral; i++) {
+      h = Math.pow(Math.random(), 1.9);
+      y = TREE_HEIGHT * h + 0.2 + uni(-0.08, 0.08);
+
+      baseR = Math.pow(1 - h, 1.1) * 4.3;
+      wave = Math.max(0, Math.sin((h * 5.8 + 0.15) * TAU));
+      baseR *= (1 + 0.65 * wave);
+
+      r = baseR * Math.sqrt(Math.random());
+      ang = Math.random() * TAU;
+      x = Math.cos(ang) * r + uni(-0.08, 0.08);
+      z = Math.sin(ang) * r + uni(-0.08, 0.08);
+
+      push(x, y, z, 255, irnd(165, 225), irnd(190, 250));
+    }
+  }
+
+  /* ===================== 地面光环（法阵盘） ===================== */
+  function genGround() {
+    var rings = [4.6, 6.0, 7.4, 8.8, 10.2, 11.4];
+    for (var i = 0; i < GROUND_POINTS; i++) {
+      var ring = rings[Math.floor(Math.random() * rings.length)];
+      var r = gauss(ring, 0.3);
+      var theta = Math.random() * TAU;
+      var c = Math.random() < 0.15 ? irnd(235, 255) : irnd(190, 235);
+      push(Math.cos(theta) * r, -0.25, Math.sin(theta) * r, c, c, 255);
+    }
+  }
+
+  /* ===================== 空中 3D 小亮点 ===================== */
+  function genStars() {
+    for (var i = 0; i < STAR_POINTS; i++) {
+      var base = irnd(215, 255);
+      push(uni(-18, 18), uni(3, 18), uni(-18, 18), base, base, 255);
+    }
+  }
+
+  /* ===================== 树顶 3D 爱心 ===================== */
+  function genHeart() {
+    var scale = 0.9;
+    var topY = TREE_HEIGHT + 0.05;
+    var made = 0;
+    while (made < HEART_POINTS) {
+      var x = uni(-1.3, 1.3);
+      var y = uni(-1.4, 1.4);
+      var f = Math.pow(x * x + y * y - 1.0, 3) - x * x * y * y * y;
+      if (f > 0) continue;
+
+      var wx = x * scale * 0.8;
+      var wy = topY + (y + 1.0) * scale * 0.5;
+      var wz = uni(-0.18, 0.18);
+
+      var dist = Math.sqrt(x * x + y * y);
+      var factor = Math.max(0.35, 1.15 - 0.5 * dist);
+      var g = Math.max(120, Math.min(255, Math.floor(130 * factor + 80)));
+      var b = Math.max(120, Math.min(255, Math.floor(190 * factor + 70)));
+
+      push(wx, wy, wz, 255, g, b);
+      made++;
+    }
+  }
+
+  genTree(); genGround(); genStars(); genHeart();
+
+  /* ===================== WebGL 初始化 ===================== */
+  var stage = document.getElementById('stage');
+  var cvs = document.getElementById('gl');
+  var snowCvs = document.getElementById('snow');
+  var msg = document.getElementById('msg');
+  var sctx = snowCvs.getContext('2d');
+
+  var gl = cvs.getContext('webgl2', { antialias: true, alpha: false, premultipliedAlpha: false });
+  var isGL2 = !!gl;
+  if (!gl) {
+    gl = cvs.getContext('webgl', { antialias: true, alpha: false, premultipliedAlpha: false })
+      || cvs.getContext('experimental-webgl');
+  }
+  if (!gl) {
+    document.getElementById('nogl').style.display = 'flex';
+    return;
+  }
+  var canMax = isGL2 || !!gl.getExtension('EXT_blend_minmax');
+
+  var VS = [
+    'attribute vec3 a_pos;',
+    'attribute vec3 a_col;',
+    'uniform float u_angle, u_pitch, u_camDist, u_camHeight, u_focal, u_fit, u_px;',
+    'uniform vec2 u_canvas;',
+    'varying vec3 v_col;',
+    'void main() {',
+    '  float ca = cos(u_angle), sa = sin(u_angle);',
+    '  float xz = a_pos.x * ca - a_pos.z * sa;',
+    '  float zz = a_pos.x * sa + a_pos.z * ca;',
+    '  float cp = cos(u_pitch), sp = sin(u_pitch);',
+    '  float yp = a_pos.y * cp - zz * sp - u_camHeight;',
+    '  float zp = a_pos.y * sp + zz * cp + u_camDist;',
+    '  float f = u_focal / zp;',
+    '  vec2 p = vec2(800.0 + xz * f, 450.0 - yp * f);',
+    '  vec2 dv = (p - vec2(800.0, 450.0)) * u_fit + u_canvas * 0.5;',
+    '  gl_Position = vec4(dv.x / u_canvas.x * 2.0 - 1.0, 1.0 - dv.y / u_canvas.y * 2.0, 0.0, 1.0);',
+    '  float sz = max(1.0, 3.6 - zp * 0.13);',
+    '  gl_PointSize = sz * 2.0 * u_fit * u_px;',
+    '  v_col = a_col;',
+    '}'
+  ].join('\n');
+
+  var FS = [
+    '#ifdef GL_FRAGMENT_PRECISION_HIGH',
+    'precision highp float;',
+    '#else',
+    'precision mediump float;',
+    '#endif',
+    'uniform sampler2D u_tex;',
+    'uniform float u_gain;',
+    'varying vec3 v_col;',
+    'void main() {',
+    '  float a = texture2D(u_tex, gl_PointCoord).a * u_gain;',
+    '  gl_FragColor = vec4(v_col * a, a);',
+    '}'
+  ].join('\n');
+
+  function compile(type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+
+  var prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(prog));
+  }
+  gl.useProgram(prog);
+
+  /* --- 点精灵：中心实、边缘柔，叠加混合形成光晕 --- */
+  var tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  var tc = document.createElement('canvas');
+  tc.width = tc.height = 64;
+  var tctx = tc.getContext('2d');
+  var grad = tctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0.00, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.30, 'rgba(255,255,255,0.98)');
+  grad.addColorStop(0.45, 'rgba(255,255,255,0.62)');
+  grad.addColorStop(0.70, 'rgba(255,255,255,0.14)');
+  grad.addColorStop(1.00, 'rgba(255,255,255,0)');
+  tctx.fillStyle = grad;
+  tctx.fillRect(0, 0, 64, 64);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tc);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.uniform1i(gl.getUniformLocation(prog, 'u_tex'), 0);
+
+  var uAngle = gl.getUniformLocation(prog, 'u_angle');
+  var uCanvas = gl.getUniformLocation(prog, 'u_canvas');
+  var uFit = gl.getUniformLocation(prog, 'u_fit');
+  var uGain = gl.getUniformLocation(prog, 'u_gain');
+  var uPx = gl.getUniformLocation(prog, 'u_px');
+  gl.uniform1f(gl.getUniformLocation(prog, 'u_pitch'), PITCH);
+  gl.uniform1f(gl.getUniformLocation(prog, 'u_camDist'), CAM_DIST);
+  gl.uniform1f(gl.getUniformLocation(prog, 'u_camHeight'), CAM_HEIGHT);
+  gl.uniform1f(gl.getUniformLocation(prog, 'u_focal'), FOCAL);
+
+  var posBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, POS, gl.STATIC_DRAW);
+  var aPos = gl.getAttribLocation(prog, 'a_pos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+
+  var colBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, colBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, COL, gl.STATIC_DRAW);
+  var aCol = gl.getAttribLocation(prog, 'a_col');
+  gl.enableVertexAttribArray(aCol);
+  gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 0, 0);
+
+  gl.clearColor(0, 0, 0, 1);
+  gl.disable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE);
+
+  /* ===================== 前景 2D 大雪花 ===================== */
+  var snow = [];
+  function spawnFlake(f) {
+    var x = uni(0, W);
+    var y = uni(-80, -10);
+    var r = uni(10.0, 16.0);
+    var v = uni(30.0, 45.0);
+    var life = (H + 80 - y) / v;
+    if (f) {
+      f.x = x; f.y = y; f.r = r; f.v = v; f.life = life; f.maxLife = life;
+    } else {
+      snow.push({ x: x, y: y, r: r, v: v, life: life, maxLife: life });
+    }
+  }
+  for (var si = 0; si < SNOW_COUNT; si++) spawnFlake(null);
+
+  function updateSnow(dt) {
+    for (var i = 0; i < snow.length; i++) {
+      var f = snow[i];
+      f.y += f.v * dt;
+      f.life -= dt;
+      if (f.life <= 0 || f.y > H + 50) spawnFlake(f);
+    }
+  }
+
+  /* ===================== 自适应与布局 ===================== */
+  var dpr = 1, cw = 0, ch = 0, fit = 1, offX = 0, offY = 0;
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cw = Math.round(window.innerWidth * dpr);
+    ch = Math.round(window.innerHeight * dpr);
+    cvs.width = cw; cvs.height = ch;
+    snowCvs.width = cw; snowCvs.height = ch;
+    gl.viewport(0, 0, cw, ch);
+
+    fit = Math.min(cw / W, ch / H);
+    offX = cw / 2 - (W / 2) * fit;
+    offY = ch / 2 - (H / 2) * fit;
+    gl.uniform2f(uCanvas, cw, ch);
+    gl.uniform1f(uFit, fit);
+
+    // 文字位置沿用原脚本：左侧 40px，纵向 1/3 处
+    var s = fit / dpr;
+    msg.style.fontSize = (46 * s).toFixed(2) + 'px';
+    msg.style.left = ((40 - W / 2) * s + window.innerWidth / 2).toFixed(2) + 'px';
+    msg.style.top = ((H / 3 - H / 2) * s + window.innerHeight / 2).toFixed(2) + 'px';
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  /* ===================== 渲染循环 ===================== */
+  function drawSnow() {
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.clearRect(0, 0, cw, ch);
+    sctx.setTransform(fit, 0, 0, fit, offX, offY);
+
+    for (var i = 0; i < snow.length; i++) {
+      var f = snow[i];
+      var phase = f.maxLife > 0 ? f.life / f.maxLife : 0;
+      var alpha = phase > 0.3 ? 1 : Math.max(0, phase / 0.3);
+      if (alpha <= 0) continue;
+
+      var g = sctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.6);
+      g.addColorStop(0.00, 'rgba(255,255,255,' + (0.90 * alpha).toFixed(3) + ')');
+      g.addColorStop(0.22, 'rgba(255,255,255,' + (0.50 * alpha).toFixed(3) + ')');
+      g.addColorStop(0.50, 'rgba(255,255,255,' + (0.13 * alpha).toFixed(3) + ')');
+      g.addColorStop(1.00, 'rgba(255,255,255,0)');
+      sctx.fillStyle = g;
+      sctx.beginPath();
+      sctx.arc(f.x, f.y, f.r * 1.6, 0, TAU);
+      sctx.fill();
+    }
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  var last = 0, angle = 0;
+  function frame(t) {
+    var dt = last ? Math.min((t - last) / 1000, 0.05) : 0.016;
+    last = t;
+
+    angle += dt * SPIN;
+    updateSnow(dt);
+
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform1f(uAngle, angle);
+
+    if (canMax) {
+      // 第一遍：实心点，取最大值混合，颜色不外溢、不过曝
+      gl.blendEquation(gl.MAX);
+      gl.uniform1f(uGain, 1.0);
+      gl.uniform1f(uPx, 1.0);
+      gl.drawArrays(gl.POINTS, 0, n);
+      // 第二遍：放大点径做低强度叠加，形成柔光晕
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.uniform1f(uGain, 0.05);
+      gl.uniform1f(uPx, 3.6);
+      gl.drawArrays(gl.POINTS, 0, n);
+    } else {
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.uniform1f(uGain, 0.34);
+      gl.uniform1f(uPx, 1.35);
+      gl.drawArrays(gl.POINTS, 0, n);
+    }
+
+    drawSnow();
+    window.requestAnimationFrame(frame);
+  }
+  window.requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
